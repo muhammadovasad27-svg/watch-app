@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WatchADB</string>
+    <string name="accessibility_desc">Используется для сворачивания всех окон по команде PANIC.</string>
+</resources>
