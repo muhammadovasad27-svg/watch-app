@@ -16,6 +16,7 @@ import android.provider.MediaStore;
 
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -71,9 +72,78 @@ public class CommandProcessor {
                 return cleanRecentMedia();
             case "PANIC":
                 return executePanic();
+            case "OPEN_SPACE":
+                return openSecondSpace();
+            case "KEY_INFO":
+                return getHardwareKeyInfo();
+            case "KEY_LIVE":
+                return KeyMonitorService.getLiveKeyLog();
+            case "SET_SPACE_PATTERN":
+                return savePattern(KeyMonitorService.KEY_SPACE_PATTERN, arg);
+            case "SET_PANIC_PATTERN":
+                return savePattern(KeyMonitorService.KEY_PANIC_PATTERN, arg);
             default:
                 return "ERROR: Unknown command '" + cmd + "'";
         }
+    }
+
+    private String savePattern(String prefKey, String pattern) {
+        if (pattern.isEmpty() || !pattern.matches("\\d+(,\\d+){2,5}")) {
+            return "ERROR: Format must be 3-6 comma-separated codes, e.g. 24,25,24";
+        }
+        context.getSharedPreferences(KeyMonitorService.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(prefKey, pattern)
+                .apply();
+        return "PATTERN_SAVED: " + prefKey + " = " + pattern;
+    }
+
+    private String getHardwareKeyInfo() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Accessibility active: ").append(KeyMonitorService.isEnabled()).append("\n");
+        sb.append("Saved Space Pattern: ")
+                .append(KeyMonitorService.getSavedPattern(context, KeyMonitorService.KEY_SPACE_PATTERN))
+                .append("\n");
+        sb.append("Saved Panic Pattern: ")
+                .append(KeyMonitorService.getSavedPattern(context, KeyMonitorService.KEY_PANIC_PATTERN))
+                .append("\n\n--- Hardware Keylayouts (/system/usr/keylayout) ---\n");
+
+        File klDir = new File("/system/usr/keylayout");
+        File[] files = klDir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.getName().endsWith(".kl")) {
+                    sb.append("[").append(f.getName()).append("]\n");
+                    try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+                        String line;
+                        int count = 0;
+                        while ((line = br.readLine()) != null && count < 30) {
+                            String t = line.trim();
+                            if (t.startsWith("key ")) {
+                                sb.append("  ").append(t).append("\n");
+                                count++;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } else {
+            sb.append("(keylayout directory not readable)\n");
+        }
+        return sb.toString().trim();
+    }
+
+    private String openSecondSpace() {
+        context.sendBroadcast(new Intent(MainActivity.ACTION_OPEN_SECOND_SPACE));
+
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.putExtra(MainActivity.EXTRA_MODE, MainActivity.MODE_SECOND_SPACE);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        context.startActivity(intent);
+        return "SECOND_SPACE_OPENED";
     }
 
     private String getDeviceInfo() {
@@ -256,45 +326,15 @@ public class CommandProcessor {
     private String executePanic() {
         String cleanResult = cleanRecentMedia();
 
-        WatchAccessibilityService.performHomeIfAvailable();
-        Intent homeIntent = new Intent(Intent.ACTION_MAIN);
-        homeIntent.addCategory(Intent.CATEGORY_HOME);
-        homeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(homeIntent);
+        context.sendBroadcast(new Intent(MainActivity.ACTION_PANIC_RESET));
 
-        boolean openedSystemCalc = tryOpenSystemCalculator();
-        if (!openedSystemCalc) {
-            Intent fallbackCalc = new Intent(context, CalculatorActivity.class);
-            fallbackCalc.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            context.startActivity(fallbackCalc);
-        }
+        Intent calcModeIntent = new Intent(context, MainActivity.class);
+        calcModeIntent.putExtra(MainActivity.EXTRA_MODE, MainActivity.MODE_PANIC);
+        calcModeIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        context.startActivity(calcModeIntent);
 
-        return "PANIC_EXECUTED | " + cleanResult
-                + " | Calculator: " + (openedSystemCalc ? "SYSTEM" : "BUILTIN");
-    }
-
-    private boolean tryOpenSystemCalculator() {
-        try {
-            Intent calcIntent = Intent.makeMainSelectorActivity(
-                    Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR);
-            calcIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            if (calcIntent.resolveActivity(context.getPackageManager()) != null) {
-                context.startActivity(calcIntent);
-                return true;
-            }
-        } catch (Exception ignored) {
-        }
-
-        String[] knownPackages = {"com.android.calculator2", "com.google.android.calculator"};
-        PackageManager pm = context.getPackageManager();
-        for (String pkg : knownPackages) {
-            Intent i = pm.getLaunchIntentForPackage(pkg);
-            if (i != null) {
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                context.startActivity(i);
-                return true;
-            }
-        }
-        return false;
+        return "PANIC_EXECUTED | " + cleanResult;
     }
 }
